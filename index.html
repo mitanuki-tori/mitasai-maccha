@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>三田祭2025ドリンク注文管理</title>  <style>
+    body { font-family: sans-serif; }
+    h1, h2 { font-size: 2em; }
+    .order {
+      border: 2px solid #ccc; 
+      padding: 15px; 
+      margin: 8px 0; 
+      border-radius: 10px;
+      display: flex; 
+      justify-content: space-between; 
+      align-items: center;
+      font-size: 1.5em;
+    }
+    .orderText { transition: opacity .25s ease; }
+    .orderText.fade-out { opacity: 0; }
+
+    .matcha { background-color: #d6f5d6; } /* 抹茶ラテ: 緑系 */
+    .topping { background-color: #ffe6f2; } /* トッピング: ピンク系 */
+    .history {
+      color: #777;
+      font-size: 1.2em;
+      margin: 5px 0;
+    }
+    label {
+      font-size: 1.5em;
+      margin-right: 10px;
+    }
+    select, input[type="number"] {
+      font-size: 1.5em;
+      padding: 5px;
+      margin: 5px;
+    }
+    button[type="submit"] {
+      font-size: 1.5em;
+      padding: 10px 20px;
+      background-color: red;
+      color: white;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    button[type="submit"]:hover {
+      background-color: darkred;
+    }
+    button.doneBtn {
+      font-size: 1em;
+      padding: 6px 12px;
+    }
+    .countBadge {
+      display: inline-block;
+      margin-left: 10px;
+      padding: 2px 12px;
+      border-radius: 9999px;
+      background: #222;
+      color: #fff;
+      font-size: 1.3em;
+      vertical-align: middle;
+    }
+
+  </style>
+</head>
+<body>
+  <h1>ドリンク注文管理</h1>
+
+  <form id="orderForm">
+    <label>ドリンク種類:
+      <select id="drink">
+      <option value="抹茶ラテ">抹茶ラテ</option>
+      <option value="トッピング">トッピング</option>
+      </select>
+    </label>
+    <label>数量:
+      <input type="number" id="qty" value="1" min="1">
+    </label>注文:
+    <button type="submit">注文追加</button>
+  </form>
+
+  <h2>未処理の注文 <span id="pendingCount" class="countBadge">0</span></h2>
+  <div id="orderList"></div>
+
+  <h2>完了履歴</h2>
+  <div id="historyList"></div>
+
+  <h2>販売集計（本日）</h2>
+  <div id="salesSummary"></div>
+
+<script type="module">
+
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getFirestore, collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot, serverTimestamp }
+ from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyCDWIaFXsyT-L-4XBwuWe9dJNlFMEOkWDs",
+  authDomain: "mitarai-2025-order.firebaseapp.com",
+  projectId: "mitarai-2025-order",
+  storageBucket: "mitarai-2025-order.firebasestorage.app",
+  messagingSenderId: "118811642265",
+  appId: "1:118811642265:web:c7a53bc69d25c8413a6b08",
+  measurementId: "G-LSMRH22TXZ"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+
+//Firestore参照を定義
+const orderRef = collection(db, "orders");
+const historyRef = collection(db, "history");
+
+function showBanner(drink, qty){
+  console.log("showBanner呼ばれた:", drink, qty);
+  const container = document.getElementById("orderList");
+  console.log("container:", container);
+  const banner = document.createElement("div");
+  banner.style.cssText =`
+   color: black;
+   padding: 15px 20px;
+   border-radius: 8px;
+   font-size: 1.2em;
+   box-shadow: 0 4px 8px rgba(0,0,0,0.2);
+   display: flex;
+   align-items: center;
+   justify-content: space-between;
+   min-width: 250px;
+   `;
+
+   if(drink === "抹茶ラテ") {
+      banner.classList.add("matcha");
+   } else if (drink === "トッピング") {
+     banner.classList.add("topping");
+   }
+  
+
+   const message = document.createElement("span");
+   message.textContent = `${drink}が${qty}杯追加されました`;
+
+   const btn = document.createElement("button");
+   btn.textContent = "完了";
+   btn.style.cssText = `
+    margin-left: 15px;
+    background: white;
+    color: black;
+    border: none;
+    padding: 6px 12px;
+    border-radius: 5px;
+    font-size: 1em;
+    cursor: pointer;
+    `;
+
+    btn.addEventListener("click",() => {
+      banner.remove();
+    });
+
+    banner.appendChild(message);
+    banner.appendChild(btn);
+    container.appendChild(banner);
+
+container.scrollTop = container.scrollHeight;
+}
+
+//注文追加
+document. getElementById("orderForm").addEventListener("submit", async (e) => {
+ e.preventDefault();
+ const drink = document.getElementById("drink").value;
+ const qty = parseInt(document.getElementById("qty").value, 10);
+
+
+ await addDoc(orderRef , { drink, qty, createdAt:serverTimestamp() });
+
+ console.log("バナー表示:", drink, qty);
+ showBanner(drink, qty);
+});
+
+
+
+    // 注文リスト表示（リアルタイム更新）
+    const orderList = document.getElementById("orderList");
+    const historyList = document.getElementById("historyList");
+    const salesSummaryDiv = document.getElementById("salesSummary");
+    const pendingCountEl = document.getElementById("pendingCount");
+
+    onSnapshot(orderRef, (snapshot) => {
+
+      // リスト更新
+      orderList.innerHTML = "";
+      let pendingCount = 0;
+
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data();
+        const order = document.createElement("div");
+        order.className = "order";
+        
+        if (data.drink === "抹茶ラテ") {
+          order.classList.add("matcha");
+        } else if (data.drink === "トッピング") {
+          order.classList.add("topping");
+        }
+
+        order.innerHTML = `
+          <span class="orderText">${data.drink} × ${data.qty}</span>
+          <button class="doneBtn">完了</button>
+        `;
+
+        const textEl = order.querySelector(".orderText");
+        const btnEl = order.querySelector(".doneBtn");
+
+        btnEl.addEventListener("click", async () => {
+          // 文字をフェードアウトで消す
+          textEl.classList.add("fade-out");
+          btnEl.disabled = true; // 二重押し防止
+
+          // 履歴に追加 → 未処理から削除（少し待ってから）
+          setTimeout(async () => {
+            await addDoc(historyRef, { drink: data.drink, qty: data.qty, time: new Date() });
+            await deleteDoc(doc(db, "orders", docSnap.id));
+          }, 250);
+        });
+
+        orderList.appendChild(order);
+        pendingCount += data.qty;
+      });
+
+      pendingCountEl.textContent = pendingCount;
+    });
+
+
+    // 履歴表示と（本日）集計
+    onSnapshot(historyRef, (snapshot) => {
+      let salesSummary = {};
+
+      snapshot.forEach((docSnap) =>{
+        const data = docSnap.data();
+
+        // 本日分のみ集計
+        let t = data.time;
+        if(!t) return;
+
+          t = t.toDate ? t.toDate() : new Date(t);
+
+          //日付を””YYYYーMM-DD"形式に変換
+          const daykey = `${t.getFullYear()}-${(t.getMonth()+1).toString().padStart(2,"0")}-${t.getDate().toString().padStart(2,"0")}`;
+          if(!salesSummary[daykey]) salesSummary[daykey] = {};
+          if (!salesSummary[daykey][data.drink]) salesSummary[daykey][data.drink] = 0;
+          salesSummary[daykey][data.drink] += data.qty;
+      });
+
+  //表示を作成
+      salesSummaryDiv.innerHTML = Object.entries(salesSummary)
+  .map(([daykey, drinks]) => {
+    const list = Object.entries(drinks)
+      .map(([drink, total]) => `<div>${drink}: ${total}杯</div>`)
+      .join("");
+    return `<div style="margin:10px 0; padding:10px; border:1px solid #ccc; border-radius:8px;">
+      <strong>${daykey}</strong>
+      ${list}
+    </div>`;
+  })
+  .join("");
+
+    });
+    </script>
+    </body>
+    </html>
